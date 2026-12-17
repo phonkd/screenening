@@ -33,6 +33,29 @@ def run(*args):
     return subprocess.run(args, check=True, text=True, capture_output=True).stdout
 
 
+def uses_lua_config():
+    status = run('hyprctl', '-j', 'status').strip()
+    # Hyprland before 0.55 had no status command and only supported Hyprlang.
+    return status != 'unknown request' and json.loads(status)['configProvider'] == 'lua'
+
+
+def move_workspace(workspace, output, lua_config):
+    if lua_config:
+        dispatcher = (f'hl.dsp.workspace.move({{ workspace = {json.dumps(workspace)}, '
+                      f'monitor = {json.dumps(output, ensure_ascii=False)} }})')
+        args = (dispatcher,)
+    else:
+        args = ('moveworkspacetomonitor', workspace, output)
+
+    try:
+        reply = run('hyprctl', 'dispatch', *args).strip()
+    except subprocess.CalledProcessError as error:
+        detail = (error.stdout or error.stderr or str(error)).strip()
+        raise RuntimeError(f'Could not move workspace {workspace} to {output}: {detail}') from error
+    if reply != 'ok':
+        raise RuntimeError(f'Could not move workspace {workspace} to {output}: {reply}')
+
+
 def choose(prompt, rows):
     result = subprocess.run(['fzf', '--height=40%', '--layout=reverse', '--no-multi',
                              '--prompt', prompt, '--header', 'Enter selects · Esc cancels'],
@@ -139,6 +162,7 @@ def main():
     if args.dry_run:
         print(json.dumps([p.to_dict() for p in profiles], indent=2))
         return
+    lua_config = uses_lua_config()
     directory = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'monique/profiles'
 
     def save_and_apply(profiles):
@@ -151,9 +175,7 @@ def main():
         for rule in current.workspace_rules:
             if rule.workspace in existing:
                 output = next(m.name for m in current.monitors if 'desc:' + m.description == rule.monitor)
-                reply = run('hyprctl', 'dispatch', 'moveworkspacetomonitor', rule.workspace, output)
-                if reply.strip() != 'ok':
-                    raise RuntimeError(reply.strip())
+                move_workspace(rule.workspace, output, lua_config)
         for m in current.monitors:
             keys = ''.join('qweasduio'[int(w.workspace)-1] for w in current.workspace_rules
                            if w.monitor == 'desc:' + m.description)

@@ -1,7 +1,31 @@
+import subprocess
 import unittest
-from screenening import load_models, make_profiles
+from unittest.mock import patch
+from screenening import load_models, make_profiles, move_workspace, uses_lua_config
 
 Monitor, Profile, _ = load_models()
+
+
+class WorkspaceDispatchTests(unittest.TestCase):
+    @patch('screenening.run')
+    def test_uses_dispatcher_for_running_config(self, run):
+        for status, expected in [
+            ('{"configProvider":"lua"}', ('hl.dsp.workspace.move({ workspace = "1", monitor = "eDP-1" })',)),
+            ('{"configProvider":"hyprlang"}', ('moveworkspacetomonitor', '1', 'eDP-1')),
+            ('unknown request', ('moveworkspacetomonitor', '1', 'eDP-1')),
+        ]:
+            with self.subTest(status=status):
+                run.side_effect = [status, 'ok\n']
+                move_workspace('1', 'eDP-1', uses_lua_config())
+                run.assert_any_call('hyprctl', '-j', 'status')
+                run.assert_called_with('hyprctl', 'dispatch', *expected)
+                run.reset_mock()
+
+    @patch('screenening.run')
+    def test_dispatch_failure_preserves_detail(self, run):
+        run.side_effect = subprocess.CalledProcessError(7, 'hyprctl', output='error: bad dispatcher\n')
+        with self.assertRaisesRegex(RuntimeError, 'workspace 1 to eDP-1: error: bad dispatcher'):
+            move_workspace('1', 'eDP-1', True)
 
 
 class LayoutTests(unittest.TestCase):
